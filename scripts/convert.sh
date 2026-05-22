@@ -17,6 +17,7 @@
 #   aider        — Single CONVENTIONS.md for Aider
 #   windsurf     — Single .windsurfrules for Windsurf
 #   openclaw     — OpenClaw workspaces (integrations/openclaw/<agent>/SOUL.md)
+#   hermes       — Hermes workspaces (integrations/hermes/<agent>/SOUL.md + SKILL.md)
 #   qwen         — Qwen Code SubAgent files (~/.qwen/agents/*.md)
 #   kimi         — Kimi Code CLI agent files (~/.config/kimi/agents/)
 #   all          — All tools (default)
@@ -248,17 +249,17 @@ ${body}
 HEREDOC
 }
 
-convert_openclaw() {
+# Split agent body into SOUL.md / AGENTS.md / IDENTITY.md under outdir (OpenClaw, Hermes).
+write_agent_workspace() {
   local file="$1"
-  local name description slug outdir body
+  local outdir="$2"
+  local name description body
   local soul_content="" agents_content=""
 
   name="$(get_field "name" "$file")"
   description="$(get_field "description" "$file")"
-  slug="$(slugify "$name")"
   body="$(get_body "$file")"
 
-  outdir="$OUT_DIR/openclaw/$slug"
   mkdir -p "$outdir"
 
   # Split body sections into SOUL.md (persona) vs AGENTS.md (operations)
@@ -338,6 +339,69 @@ HEREDOC
 ${description}
 HEREDOC
   fi
+}
+
+# First path segment under REPO_ROOT (e.g. engineering, game-development).
+agent_category_from_file() {
+  local file="$1"
+  local rel="${file#"$REPO_ROOT"/}"
+  rel="${rel#/}"
+  printf '%s\n' "${rel%%/*}"
+}
+
+convert_openclaw() {
+  local file="$1"
+  local slug
+
+  slug="$(slugify "$(get_field "name" "$file")")"
+  write_agent_workspace "$file" "$OUT_DIR/openclaw/$slug"
+}
+
+convert_hermes() {
+  local file="$1"
+  local name description slug outdir category
+
+  name="$(get_field "name" "$file")"
+  description="$(get_field "description" "$file")"
+  slug="$(slugify "$name")"
+  category="$(agent_category_from_file "$file")"
+  outdir="$OUT_DIR/hermes/$slug"
+
+  write_agent_workspace "$file" "$outdir"
+
+  # Hermes skill format: SKILL.md entry point + bundled SOUL/AGENTS/IDENTITY.
+  # ${HERMES_SKILL_DIR} is substituted by Hermes when the skill loads.
+  cat > "$outdir/SKILL.md" <<HEREDOC
+---
+name: ${slug}
+description: ${description}
+version: 1.0.0
+license: MIT
+metadata:
+  hermes:
+    tags: [agency, ${category}]
+    category: agency
+---
+
+# ${name}
+
+## When to Use
+
+Activate this Agency specialist when the task matches: ${description}
+
+## Procedure
+
+1. Read and adopt the persona in \${HERMES_SKILL_DIR}/SOUL.md.
+2. Follow operational instructions in \${HERMES_SKILL_DIR}/AGENTS.md.
+3. Use \${HERMES_SKILL_DIR}/IDENTITY.md for agent identity context.
+4. Execute the user's task using the loaded persona, rules, and deliverables.
+
+Use \`read_file\` or \`terminal\` to load the bundled context files before acting if they are not already in context.
+
+## Verification
+
+Confirm the response reflects the specialist's mission, critical rules, and success metrics from the bundled files.
+HEREDOC
 }
 
 convert_qwen() {
@@ -504,6 +568,7 @@ run_conversions() {
         opencode)    convert_opencode    "$file" ;;
         cursor)      convert_cursor      "$file" ;;
         openclaw)    convert_openclaw    "$file" ;;
+        hermes)      convert_hermes      "$file" ;;
         qwen)        convert_qwen        "$file" ;;
         kimi)        convert_kimi        "$file" ;;
         aider)       accumulate_aider    "$file" ;;
@@ -536,7 +601,7 @@ main() {
     esac
   done
 
-  local valid_tools=("antigravity" "gemini-cli" "opencode" "cursor" "aider" "windsurf" "openclaw" "qwen" "kimi" "all")
+  local valid_tools=("antigravity" "gemini-cli" "opencode" "cursor" "aider" "windsurf" "openclaw" "hermes" "qwen" "kimi" "all")
   local valid=false
   for t in "${valid_tools[@]}"; do [[ "$t" == "$tool" ]] && valid=true && break; done
   if ! $valid; then
@@ -555,7 +620,7 @@ main() {
 
   local tools_to_run=()
   if [[ "$tool" == "all" ]]; then
-    tools_to_run=("antigravity" "gemini-cli" "opencode" "cursor" "aider" "windsurf" "openclaw" "qwen" "kimi")
+    tools_to_run=("antigravity" "gemini-cli" "opencode" "cursor" "aider" "windsurf" "openclaw" "hermes" "qwen" "kimi")
   else
     tools_to_run=("$tool")
   fi
@@ -566,7 +631,7 @@ main() {
 
   if $use_parallel && [[ "$tool" == "all" ]]; then
     # Tools that write to separate dirs can run in parallel; buffer output so each tool's output stays together
-    local parallel_tools=(antigravity gemini-cli opencode cursor openclaw qwen)
+    local parallel_tools=(antigravity gemini-cli opencode cursor openclaw hermes qwen)
     local parallel_out_dir
     parallel_out_dir="$(mktemp -d)"
     info "Converting: ${#parallel_tools[@]}/${n_tools} tools in parallel (output buffered per tool)..."
